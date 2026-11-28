@@ -215,7 +215,18 @@ export function VehicleSelectionSteps({ phase, selection, color, onColor, onSele
             {!hasVerified && technicalVariants.length > 0 && <p className="selection-notice"><Check size={14} /> OtoAPI teknik varyantları gösteriliyor. Bunlar Türkiye donanım paketi olarak doğrulanmış değildir.</p>}
             <div className="vehicle-selection__cards">{engines.filter(matches).map((value) => <Choice key={value} label={value} selected={selection.engine === value} onClick={() => onSelect("engine", value)} />)}</div>
             {engines.length > 0 && !engines.filter(matches).length && <p className="vehicle-selection__empty">Arama ile eşleşen motor bulunamadı. Aramayı temizleyin.</p>}
-            <ManualEntry openByDefault={!engines.length && !selection.engine} label="Motor" placeholder="Örn. 1.3 DIG-T" saveLabel="Motoru kaydet" onSave={(value) => { setQuery(""); onSelect("engine", value); }} />
+            {selection.transmission && (
+              <ManualMotorAndTrim
+                key={selection.engine}
+                engine={selection.engine}
+                trim={selection.trim}
+                openByDefault={!engines.length || (!!selection.engine && !showVerifiedVersions)}
+                onSave={(engine, trim) => {
+                  onSelect("engine", engine);
+                  onFallbackVersion(selection.transmission!, trim);
+                }}
+              />
+            )}
             {selection.engine && (
               <>
                 {showVerifiedVersions && <p className="selection-source"><Check size={14} /> Uyumlu doğrulanmış versiyon / donanımlar</p>}
@@ -227,7 +238,6 @@ export function VehicleSelectionSteps({ phase, selection, color, onColor, onSele
                     ? versions.map((item) => <Choice key={[item.generation, item.engine, item.version, item.trim, item.bodyType].join("|")} label={versionLabel(item)} detail={`${item.fuelType} · ${item.transmission}`} selected={matched === item} onClick={() => onVariant(item)} />)
                     : null}
                 </div>
-                {selection.transmission && <ManualEntry key={selection.engine} openByDefault={!showVerifiedVersions} label="Paket / versiyon" placeholder="Örn. Skypack" saveLabel="Renk seçimine geç" onSave={(value) => onFallbackVersion(selection.transmission!, value)} />}
               </>
             )}
             {!selection.engine && engines.length > 0 && (
@@ -268,12 +278,41 @@ export function VehicleSelectionSteps({ phase, selection, color, onColor, onSele
   );
 }
 
-function ManualEntry({ label, placeholder, onSave, openByDefault = false, saveLabel = "Kullan" }: {
+function ManualMotorAndTrim({ engine = "", trim = "", openByDefault, onSave }: {
+  engine?: string;
+  trim?: string;
+  openByDefault: boolean;
+  onSave: (engine: string, trim: string) => void;
+}) {
+  const [motor, setMotor] = useState(engine);
+  const [packageName, setPackageName] = useState(trim);
+  const ready = !!motor.trim() && !!packageName.trim();
+
+  return (
+    <details open={openByDefault}>
+      <summary className="vehicle-selection__unknown">Motor ve paketi elle gir</summary>
+      <form className="manual-version" onSubmit={(event) => {
+        event.preventDefault();
+        if (ready) onSave(motor.trim(), packageName.trim());
+      }}>
+        <label className="valuation-field">
+          <span>Motor</span>
+          <input required value={motor} onChange={(event) => setMotor(event.target.value)} placeholder="Örn. 1.3 DIG-T" />
+        </label>
+        <label className="valuation-field">
+          <span>Paket / versiyon</span>
+          <input required value={packageName} onChange={(event) => setPackageName(event.target.value)} placeholder="Örn. Skypack" />
+        </label>
+        <button type="submit" disabled={!ready}>Renk seçimine geç</button>
+      </form>
+    </details>
+  );
+}
+
+function ManualEntry({ label, placeholder, onSave }: {
   label: string;
   placeholder: string;
   onSave: (value: string) => void;
-  openByDefault?: boolean;
-  saveLabel?: string;
 }) {
   const inputId = useId();
   const [value, setValue] = useState("");
@@ -285,13 +324,13 @@ function ManualEntry({ label, placeholder, onSave, openByDefault = false, saveLa
   }
 
   return (
-    <details open={openByDefault}>
+    <details>
       <summary className="vehicle-selection__unknown">{label} · Elle gir</summary>
       <form className="manual-version" onSubmit={save}>
         <label htmlFor={inputId}>{label}</label>
         <div>
           <input id={inputId} value={value} onChange={(event) => setValue(event.target.value)} placeholder={placeholder} />
-          <button type="submit" disabled={!value.trim()}>{saveLabel}</button>
+          <button type="submit" disabled={!value.trim()}>Kullan</button>
         </div>
       </form>
     </details>
