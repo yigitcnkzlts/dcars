@@ -1,13 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import Image from "next/image";
 import Link from "@/components/layout/NativeLink";
-import { ArrowLeft, ArrowRight, Camera, Check } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check } from "lucide-react";
 import { VehicleSelectionSteps, versionLabel } from "./VehicleSelectionSteps";
 import { InspectionDiagram, initialInspection, inspectionParts } from "./InspectionDiagram";
 import { InspectionTable } from "./InspectionTable";
-import { PhotoGuide } from "./PhotoGuide";
+import { maxVehiclePhotoBytes, maxVehiclePhotos, VehiclePhotoUpload, vehiclePhotoTypes, type VehiclePhoto } from "./VehiclePhotoUpload";
 import { selectedVariant, type VehicleSelection } from "@/services/vehicleCatalogService";
 import { updateVehicleSelection, selectionFields } from "@/services/vehicleSelectionState";
 import type { ContactMethod, InspectionPart, InspectionStatus, ValuationRequest, VehicleInspection } from "@/types/valuation";
@@ -15,9 +14,7 @@ import type { VehicleContext } from "@/types/vehicle";
 
 const steps = ["Araç Bilgileri", "Kilometre ve Ekspertiz", "Teklif Talebi", "Kontrol"];
 const equipmentOptions = ["Koltuk ısıtma", "Koltuk soğutma", "Direksiyon ısıtma", "Elektrikli koltuk", "Hafızalı koltuk", "Panoramik cam tavan", "Sunroof", "Adaptif hız sabitleyici", "Kör nokta uyarısı", "360 derece kamera", "Geri görüş kamerası", "Park sensörü", "Head-up display", "Premium ses sistemi", "Anahtarsız giriş", "Elektrikli bagaj", "Matrix LED far", "Diğer"];
-const photoAreas = ["Önden görünüm", "Arkadan görünüm", "Sağ yan", "Sol yan", "Ön iç konsol", "Koltuklar", "Kilometre göstergesi", "Motor bölümü", "Hasarlı bölge", "Ek fotoğraflar"];
 const draftKey = "dcars-detailed-valuation-v1";
-type Photo = { file: File; url: string; area: string };
 type ContactState = { firstName: string; lastName: string; phone: string; email: string; city: string; plate: string; saleTiming: string; customerNotes: string; callRequested: boolean; preferredContactMethod: ContactMethod; preferredContactTime: string };
 type Draft = { selection: Partial<VehicleSelection>; mileage: string; color: string; accidentStatus: string; damageAmount: string; severeDamage: string; sunroof: string; chassisWork: string; mechanicalIssue: string; damageNotes: string; equipmentNotes: string; inspection: VehicleInspection; optionalEquipment: string[] };
 const initialDraft = (): Draft => ({ selection: {}, mileage: "", color: "", accidentStatus: "", damageAmount: "", severeDamage: "", sunroof: "", chassisWork: "", mechanicalIssue: "", damageNotes: "", equipmentNotes: "", inspection: initialInspection(), optionalEquipment: [] });
@@ -42,7 +39,9 @@ export function DetailedValuationFlow({ onVehicleChange }: { onVehicleChange?: (
   const [vehiclePhase, setVehiclePhase] = useState(0);
   const [selectedPart, setSelectedPart] = useState<InspectionPart | null>(null);
   const [draft, setDraft] = useState<Draft>(initialDraft);
-  const [photos, setPhotos] = useState<Photo[]>([]);
+  const [photos, setPhotos] = useState<VehiclePhoto[]>([]);
+  const [photoError, setPhotoError] = useState("");
+  const [photoProgress, setPhotoProgress] = useState({ completed: 0, total: 0 });
   const [contact, setContact] = useState<ContactState>({ firstName: "", lastName: "", phone: "", email: "", city: "", plate: "", saleTiming: "", customerNotes: "", callRequested: false, preferredContactMethod: "Telefon", preferredContactTime: "" });
   const [agreed, setAgreed] = useState(false);
   const [marketingConsent, setMarketingConsent] = useState(false);
@@ -51,7 +50,7 @@ export function DetailedValuationFlow({ onVehicleChange }: { onVehicleChange?: (
   const [draftSaving, setDraftSaving] = useState(false);
   const [draftLeadId, setDraftLeadId] = useState<number>();
   const [requestId, setRequestId] = useState<number | null>(null);
-  const [photoUpload, setPhotoUpload] = useState<{ token: string; pending: number[] }>();
+  const [photoUpload, setPhotoUpload] = useState<{ token: string; failed: { slot: number; message: string }[] }>();
   const photoUrls = useRef<string[]>([]);
   const draftRestored = useRef(false);
 
@@ -125,15 +124,43 @@ export function DetailedValuationFlow({ onVehicleChange }: { onVehicleChange?: (
   };
   const setInspection = (part: InspectionPart, status: InspectionStatus) => setDraft((current) => ({ ...current, inspection: { ...current.inspection, [part]: status } }));
 
-  const addPhotos = (files: FileList | null) => {
-    if (!files) return;
-    const incoming = Array.from(files);
-    if (photos.length + incoming.length > 15) { setError("En fazla 15 fotoğraf ekleyebilirsiniz."); return; }
-    if (incoming.some((file) => !["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size === 0 || file.size > 4 * 1024 * 1024)) { setError("JPG, PNG veya WebP biçiminde, 4 MB altındaki fotoğrafları seçin."); return; }
-    setPhotos((current) => { const used = new Set(current.map((photo) => photo.area)); return [...current, ...incoming.map((file) => { const url = URL.createObjectURL(file); photoUrls.current.push(url); const suggested = photoAreas.find((area) => area !== "Ek fotoğraflar" && !used.has(area)) ?? "Ek fotoğraflar"; used.add(suggested); return { file, url, area: suggested }; })]; });
-    setError("");
+  const validatePhotos = (files: File[]) => {
+    const invalid = files.find((file) => !vehiclePhotoTypes.includes(file.type) || file.size === 0 || file.size > maxVehiclePhotoBytes);
+    if (!invalid) return true;
+    setPhotoError(invalid.size > maxVehiclePhotoBytes
+      ? `${invalid.name} 4 MB sınırını aşıyor.`
+      : `${invalid.name} açılamıyor. JPG, PNG veya WebP biçiminde bir fotoğraf seçin.`);
+    return false;
   };
-  const removePhoto = (url: string) => { URL.revokeObjectURL(url); photoUrls.current = photoUrls.current.filter((item) => item !== url); setPhotos((current) => current.filter((item) => item.url !== url)); };
+  const createPhoto = (file: File, area: string): VehiclePhoto => {
+    const url = URL.createObjectURL(file);
+    photoUrls.current.push(url);
+    return { file, url, area };
+  };
+  const releasePhoto = (url: string) => {
+    URL.revokeObjectURL(url);
+    photoUrls.current = photoUrls.current.filter((item) => item !== url);
+  };
+  const addPhotos = (files: File[], area: string) => {
+    if (!files.length) return;
+    if (photos.length + files.length > maxVehiclePhotos) { setPhotoError("En fazla 15 fotoğraf ekleyebilirsiniz."); return; }
+    if (!validatePhotos(files)) return;
+    const added = files.map((file) => createPhoto(file, area));
+    setPhotos((current) => [...current, ...added]);
+    setPhotoError("");
+  };
+  const replacePhoto = (photo: VehiclePhoto, file: File) => {
+    if (!validatePhotos([file])) return;
+    const replacement = createPhoto(file, photo.area);
+    releasePhoto(photo.url);
+    setPhotos((current) => current.map((item) => item.url === photo.url ? replacement : item));
+    setPhotoError("");
+  };
+  const removePhoto = (url: string) => {
+    releasePhoto(url);
+    setPhotos((current) => current.filter((item) => item.url !== url));
+    setPhotoError("");
+  };
 
   const next = () => {
     if (step === 0 && vehiclePhase < 6) {
@@ -154,7 +181,8 @@ export function DetailedValuationFlow({ onVehicleChange }: { onVehicleChange?: (
   };
 
   const uploadPhotos = async (id: number, token: string, pending: number[]) => {
-    const failed: number[] = [];
+    const failed: { slot: number; message: string }[] = [];
+    setPhotoProgress({ completed: 0, total: pending.length });
     for (const slot of pending) {
       const photo = photos[slot];
       const body = new FormData();
@@ -164,12 +192,16 @@ export function DetailedValuationFlow({ onVehicleChange }: { onVehicleChange?: (
         const response = await fetch(`/api/valuation?id=${id}&slot=${slot}`, {
           method: "PUT", headers: { "x-photo-upload-token": token }, body, signal: AbortSignal.timeout(30_000),
         });
-        if (!response.ok) failed.push(slot);
+        const result = await response.json().catch(() => null) as { uploaded?: boolean; error?: string } | null;
+        if (!response.ok || result?.uploaded !== true) {
+          failed.push({ slot, message: result?.error || "Fotoğraf kaydedilemedi." });
+        }
       } catch {
-        failed.push(slot);
+        failed.push({ slot, message: "Bağlantı kesildi veya yükleme zaman aşımına uğradı." });
       }
+      setPhotoProgress((current) => ({ ...current, completed: current.completed + 1 }));
     }
-    setPhotoUpload({ token, pending: failed });
+    setPhotoUpload({ token, failed });
     setSending(false);
   };
 
@@ -198,6 +230,7 @@ export function DetailedValuationFlow({ onVehicleChange }: { onVehicleChange?: (
       if (!response.ok || !result.id) throw new Error(result.error || "Başvuru gönderilemedi.");
       try { localStorage.removeItem(draftKey); } catch { /* Submission already succeeded. */ } setRequestId(result.id);
       if (result.uploadToken) await uploadPhotos(result.id, result.uploadToken, photos.map((_, index) => index));
+      else if (photos.length) setPhotoError("Fotoğraf yükleme izni alınamadı. Başvurunuz kaydedildi.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Bağlantı kurulamadı. Tekrar deneyin."); }
     finally { setSending(false); }
   };
@@ -222,17 +255,26 @@ export function DetailedValuationFlow({ onVehicleChange }: { onVehicleChange?: (
         <span className="vehicle-eyebrow">BAŞVURU ALINDI</span>
         <h2>Bilgileriniz değerlendirmeye alındı.</h2>
         <p>Başvuru numaranız <strong>#{requestId}</strong>. Uzmanımız {contact.preferredContactMethod === "E-posta" ? "size e-postayla dönüş yapacak" : contact.preferredContactMethod === "WhatsApp" ? "size WhatsApp üzerinden ulaşacak" : "sizi telefonla arayacak"}. Nihai teklif incelemeden sonra netleşecek.</p>
-        {sending && <p role="status">Fotoğraflar yükleniyor…</p>}
-        {!sending && !!photoUpload?.pending.length && (
+        {sending && photoProgress.total > 0 && (
+          <div className="vehicle-photo-progress">
+            <p role="status">Fotoğraflar işleniyor · {photoProgress.completed} / {photoProgress.total}</p>
+            <progress aria-label="Fotoğraf yükleme ilerlemesi" value={photoProgress.completed} max={photoProgress.total} />
+          </div>
+        )}
+        {photoError && <p className="vehicle-photo-error" role="alert">{photoError}</p>}
+        {!sending && !!photoUpload?.failed.length && (
           <div>
-            <p role="status">{photoUpload.pending.length} fotoğraf yüklenemedi. Başvurunuz kaydedildi.</p>
+            <p role="status">{photoUpload.failed.length} fotoğraf yüklenemedi. Başvurunuz kaydedildi.</p>
+            <ul className="vehicle-photo-failures">
+              {photoUpload.failed.map(({ slot, message }) => <li key={slot}>{photos[slot].file.name} · {message}</li>)}
+            </ul>
             <button type="button" className="button button--ghost" onClick={() => {
               setSending(true);
-              void uploadPhotos(requestId, photoUpload.token, photoUpload.pending);
+              void uploadPhotos(requestId, photoUpload.token, photoUpload.failed.map(({ slot }) => slot));
             }}>Eksik fotoğrafları tekrar yükle</button>
           </div>
         )}
-        {!sending && photoUpload?.pending.length === 0 && <p role="status">Fotoğraflar yüklendi.</p>}
+        {!sending && photoUpload?.failed.length === 0 && <p role="status">{photos.length} fotoğraf kaydedildi.</p>}
         <Link className="button button--primary" href="/basvuru-takip">Başvurumu kontrol et <ArrowRight size={17} /></Link>
       </section>
     );
@@ -343,30 +385,7 @@ export function DetailedValuationFlow({ onVehicleChange }: { onVehicleChange?: (
               <span>Hasar ve araç durumu açıklaması</span>
               <textarea value={draft.damageNotes} maxLength={1200} onChange={(event) => setDraft((current) => ({ ...current, damageNotes: event.target.value }))} placeholder="Varsa hasarın konumu, onarım veya mekanik arıza hakkında bildiklerinizi yazın." />
             </label>
-            <details className="detailed-photos">
-              <summary>Fotoğraf ekle (isteğe bağlı)</summary>
-              <div className="detailed-photos__body">
-                <Camera size={22} />
-                <div>
-                  <p>Dış görünüm, iç mekân, kilometre, motor ve varsa hasarlı bölge. En fazla 15 adet JPG, PNG veya WebP; her biri 4 MB altında.</p>
-                  <PhotoGuide areas={photos.map((photo) => photo.area)} hasDamage={draft.accidentStatus === "Var"} />
-                  <input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => { addPhotos(event.target.files); event.target.value = ""; }} />
-                  {photos.length > 0 && (
-                    <div className="detailed-photo-list">
-                      {photos.map((photo) => (
-                        <div key={photo.url}>
-                          <Image src={photo.url} alt="Araç fotoğrafı önizlemesi" width={180} height={120} unoptimized />
-                          <select aria-label="Fotoğraf bölgesi" value={photo.area} onChange={(event) => setPhotos((current) => current.map((item) => item.url === photo.url ? { ...item, area: event.target.value } : item))}>
-                            {photoAreas.map((area) => <option key={area}>{area}</option>)}
-                          </select>
-                          <button type="button" onClick={() => removePhoto(photo.url)}>Kaldır</button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </details>
+            <VehiclePhotoUpload photos={photos} error={photoError} onAdd={addPhotos} onReplace={replacePhoto} onRemove={removePhoto} />
           </div>
         )}
         {step === 2 && (
