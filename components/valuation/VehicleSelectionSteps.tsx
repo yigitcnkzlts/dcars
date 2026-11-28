@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import type { FormEvent } from "react";
 import { Check, ChevronRight, Search, CarFront } from "lucide-react";
 import { BrandSelect } from "./BrandSelect";
 import { ModelSelect } from "./ModelSelect";
@@ -49,10 +50,6 @@ export function versionLabel(variant: VehicleVariant): string {
 
 export function VehicleSelectionSteps({ phase, selection, color, onColor, onSelect, onVariant, onFallbackVersion, onChangePhase }: Props) {
   const [query, setQuery] = useState("");
-  const [manualVersionOpen, setManualVersionOpen] = useState(false);
-  const [manualVersion, setManualVersion] = useState("");
-  const [manualEngineOpen, setManualEngineOpen] = useState(false);
-  const [manualEngine, setManualEngine] = useState("");
 
   // ── CSV catalog options (fetched from /api/catalog-options when no verified variants) ──
   const [csvTransmissions, setCsvTransmissions] = useState<string[]>([]);
@@ -60,7 +57,6 @@ export function VehicleSelectionSteps({ phase, selection, color, onColor, onSele
   const [csvEngines, setCsvEngines] = useState<string[]>([]);
   const [technicalVariants, setTechnicalVariants] = useState<TechnicalVariant[]>([]);
   const [otoApiLoading, setOtoApiLoading] = useState(false);
-  const [otoApiMessage, setOtoApiMessage] = useState("");
 
   const variants = variantsFor(selection.year ?? 0, selection.brand ?? "", selection.model ?? "");
   const hasVerified = variants.length > 0;
@@ -95,12 +91,10 @@ export function VehicleSelectionSteps({ phase, selection, color, onColor, onSele
     pending.then((result) => {
       if (!active) return;
       setTechnicalVariants(result.variants);
-      setOtoApiMessage(result.message ?? "");
-    }).catch((cause) => {
+    }).catch(() => {
       otoApiClientCache.delete(key);
       if (!active) return;
       setTechnicalVariants([]);
-      setOtoApiMessage(cause instanceof Error ? cause.message : "Harici teknik katalog yüklenemedi.");
     }).finally(() => { if (active) setOtoApiLoading(false); });
     return () => { active = false; };
   }, [hasVerified, selection.brand, selection.model, selection.year]);
@@ -178,8 +172,6 @@ export function VehicleSelectionSteps({ phase, selection, color, onColor, onSele
   const showVerifiedVersions = versions.length > 0;
   // Paket önerileri: verified yoksa veya engine seçildi ama verified match bulunamadıysa
   const showPackageSuggestions = !verifiedCatalogPriorityBrand && !showVerifiedVersions && filteredPackages.length > 0;
-  // Manuel giriş: hem verified hem paket yoksa, ya da kullanıcı bulamadı diyorsa
-  const showManualAlways = !showVerifiedVersions;
   const matched = selectedVariant(selection);
   const motorAndTrim = selection.engine && selection.trim
     ? `${selection.engine} · ${matched ? versionLabel(matched) : selection.trim}`
@@ -207,11 +199,13 @@ export function VehicleSelectionSteps({ phase, selection, color, onColor, onSele
         {phase === 0 && <div className="selection-years">{years.map((year) => <Choice key={year} label={String(year)} selected={selection.year === year} onClick={() => onSelect("year", year)} />)}{!years.length && <p>Bu yıl bulunamadı. 1985–{new Date().getFullYear() + 1} arasında arayın.</p>}</div>}
         {phase === 1 && <BrandSelect value={selection.brand ?? ""} onChange={(value) => onSelect("brand", value)} />}
         {phase === 2 && <ModelSelect grid brand={selection.brand ?? ""} value={selection.model ?? ""} onChange={(value) => onSelect("model", value)} />}
+        {phase === 1 && <ManualEntry label="Marka" placeholder="Örn. Renault" onSave={(value) => onSelect("brand", value)} />}
+        {phase === 2 && <ManualEntry label="Model" placeholder="Örn. Clio" onSave={(value) => onSelect("model", value)} />}
         {(phase === 3 || phase === 4) && (
           <>
             {otoApiLoading && <p className="selection-notice" role="status">Harici teknik araç bilgileri yükleniyor…</p>}
-            {otoApiMessage && <p className="selection-notice">{otoApiMessage} Manuel giriş ve mevcut katalog kullanılabilir.</p>}
             <div className="vehicle-selection__cards">{(phase === 3 ? transmissions : fuels).map((value) => <Choice key={value} label={value} selected={(phase === 3 ? selection.transmission : selection.fuelType) === value} onClick={() => onSelect(phase === 3 ? "transmission" : "fuelType", value)} />)}</div>
+            <ManualEntry key={phase} label={phase === 3 ? "Vites tipi" : "Yakıt tipi"} placeholder={phase === 3 ? "Örn. Otomatik" : "Örn. Benzin"} onSave={(value) => onSelect(phase === 3 ? "transmission" : "fuelType", value)} />
           </>
         )}
         {phase === 5 && (
@@ -219,15 +213,9 @@ export function VehicleSelectionSteps({ phase, selection, color, onColor, onSele
             <p className="selection-source">Önce motoru, ardından uyumlu versiyon / donanımı seçin.</p>
             {otoApiLoading && <p className="selection-notice" role="status">Harici teknik araç bilgileri yükleniyor…</p>}
             {!hasVerified && technicalVariants.length > 0 && <p className="selection-notice"><Check size={14} /> OtoAPI teknik varyantları gösteriliyor. Bunlar Türkiye donanım paketi olarak doğrulanmış değildir.</p>}
-            {otoApiMessage && <p className="selection-notice">{otoApiMessage} Manuel giriş ve mevcut katalog kullanılabilir.</p>}
             <div className="vehicle-selection__cards">{engines.filter(matches).map((value) => <Choice key={value} label={value} selected={selection.engine === value} onClick={() => onSelect("engine", value)} />)}</div>
             {engines.length > 0 && !engines.filter(matches).length && <p className="vehicle-selection__empty">Arama ile eşleşen motor bulunamadı. Aramayı temizleyin.</p>}
-            {!selection.engine && !otoApiLoading && engines.length === 0 && (
-              <>
-                <button type="button" className="vehicle-selection__unknown" aria-expanded={manualEngineOpen} onClick={() => setManualEngineOpen((open) => !open)}>Motorumu bulamadım</button>
-                {manualEngineOpen && <div className="manual-version"><label htmlFor="manual-engine">Motor / teknik varyant</label><div><input id="manual-engine" value={manualEngine} onChange={(event) => setManualEngine(event.target.value)} placeholder="Örn. 1.5 TSI 150 PS" /><button type="button" disabled={!manualEngine.trim()} onClick={() => onSelect("engine", manualEngine.trim())}>Motoru kullan</button></div></div>}
-              </>
-            )}
+            <ManualEntry label="Motor" placeholder="Örn. 1.5 TSI 150 PS" onSave={(value) => onSelect("engine", value)} />
             {selection.engine && (
               <>
                 {showVerifiedVersions && <p className="selection-source"><Check size={14} /> Uyumlu doğrulanmış versiyon / donanımlar</p>}
@@ -239,10 +227,7 @@ export function VehicleSelectionSteps({ phase, selection, color, onColor, onSele
                     ? versions.map((item) => <Choice key={[item.generation, item.engine, item.version, item.trim, item.bodyType].join("|")} label={versionLabel(item)} detail={`${item.fuelType} · ${item.transmission}`} selected={matched === item} onClick={() => onVariant(item)} />)
                     : null}
                 </div>
-                {showManualAlways && <>
-                  <button type="button" className="vehicle-selection__unknown" aria-expanded={manualVersionOpen} onClick={() => setManualVersionOpen((open) => !open)}>Paketimi bulamadım</button>
-                  {manualVersionOpen && <div className="manual-version"><label htmlFor="manual-version">Paket / versiyon adı</label><div><input id="manual-version" value={manualVersion} onChange={(event) => setManualVersion(event.target.value)} placeholder="Örn. Titanium, Shine veya Edition" /><button type="button" disabled={!manualVersion.trim()} onClick={() => onFallbackVersion(selection.transmission!, manualVersion.trim())}>Paketi kullan</button></div></div>}
-                </>}
+                {selection.transmission && <ManualEntry key={selection.engine} label="Paket / versiyon" placeholder="Örn. Titanium, Shine veya Edition" onSave={(value) => onFallbackVersion(selection.transmission!, value)} />}
               </>
             )}
             {!selection.engine && engines.length > 0 && (
@@ -280,6 +265,30 @@ export function VehicleSelectionSteps({ phase, selection, color, onColor, onSele
         </details>
       </aside>
     </div>
+  );
+}
+
+function ManualEntry({ label, placeholder, onSave }: { label: string; placeholder: string; onSave: (value: string) => void }) {
+  const inputId = useId();
+  const [value, setValue] = useState("");
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = value.trim();
+    if (trimmed) onSave(trimmed);
+  }
+
+  return (
+    <details>
+      <summary className="vehicle-selection__unknown">{label} · Elle gir</summary>
+      <form className="manual-version" onSubmit={save}>
+        <label htmlFor={inputId}>{label}</label>
+        <div>
+          <input id={inputId} value={value} onChange={(event) => setValue(event.target.value)} placeholder={placeholder} />
+          <button type="submit" disabled={!value.trim()}>Kullan</button>
+        </div>
+      </form>
+    </details>
   );
 }
 
