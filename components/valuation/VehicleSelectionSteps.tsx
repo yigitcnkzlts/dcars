@@ -190,7 +190,7 @@ export function VehicleSelectionSteps({ phase, selection, color, onColor, onSele
           <h3 tabIndex={-1} data-selection-heading>{titles[phase]}</h3>
           <p>Seçiminizle bir sonraki adıma geçebilirsiniz.</p>
         </div>
-        {(phase === 0 || phase === 5) && (
+        {(phase === 0 || (phase === 5 && engines.length > 0)) && (
           <label className="selection-search">
             <Search size={18} aria-hidden="true" />
             <input aria-label={searchLabels[phase]} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={searchLabels[phase]} />
@@ -210,12 +210,12 @@ export function VehicleSelectionSteps({ phase, selection, color, onColor, onSele
         )}
         {phase === 5 && (
           <>
-            <p className="selection-source">Önce motoru, ardından uyumlu versiyon / donanımı seçin.</p>
+            <p className="selection-source">Motoru ve donanım paketini listeden seçin veya ayrı ayrı yazın.</p>
             {otoApiLoading && <p className="selection-notice" role="status">Harici teknik araç bilgileri yükleniyor…</p>}
             {!hasVerified && technicalVariants.length > 0 && <p className="selection-notice"><Check size={14} /> OtoAPI teknik varyantları gösteriliyor. Bunlar Türkiye donanım paketi olarak doğrulanmış değildir.</p>}
             <div className="vehicle-selection__cards">{engines.filter(matches).map((value) => <Choice key={value} label={value} selected={selection.engine === value} onClick={() => onSelect("engine", value)} />)}</div>
             {engines.length > 0 && !engines.filter(matches).length && <p className="vehicle-selection__empty">Arama ile eşleşen motor bulunamadı. Aramayı temizleyin.</p>}
-            <ManualEntry label="Motor" placeholder="Örn. 1.5 TSI 150 PS" onSave={(value) => onSelect("engine", value)} />
+            <ManualEntry openByDefault={!engines.length && !selection.engine} label="Motor" placeholder="Örn. 1.3 DIG-T" saveLabel="Motoru kaydet" onSave={(value) => { setQuery(""); onSelect("engine", value); }} />
             {selection.engine && (
               <>
                 {showVerifiedVersions && <p className="selection-source"><Check size={14} /> Uyumlu doğrulanmış versiyon / donanımlar</p>}
@@ -227,7 +227,7 @@ export function VehicleSelectionSteps({ phase, selection, color, onColor, onSele
                     ? versions.map((item) => <Choice key={[item.generation, item.engine, item.version, item.trim, item.bodyType].join("|")} label={versionLabel(item)} detail={`${item.fuelType} · ${item.transmission}`} selected={matched === item} onClick={() => onVariant(item)} />)
                     : null}
                 </div>
-                {selection.transmission && <ManualEntry key={selection.engine} label="Paket / versiyon" placeholder="Örn. Titanium, Shine veya Edition" onSave={(value) => onFallbackVersion(selection.transmission!, value)} />}
+                {selection.transmission && <ManualEntry key={selection.engine} openByDefault={!showVerifiedVersions} label="Paket / versiyon" placeholder="Örn. Skypack" saveLabel="Renk seçimine geç" onSave={(value) => onFallbackVersion(selection.transmission!, value)} />}
               </>
             )}
             {!selection.engine && engines.length > 0 && (
@@ -268,7 +268,13 @@ export function VehicleSelectionSteps({ phase, selection, color, onColor, onSele
   );
 }
 
-function ManualEntry({ label, placeholder, onSave }: { label: string; placeholder: string; onSave: (value: string) => void }) {
+function ManualEntry({ label, placeholder, onSave, openByDefault = false, saveLabel = "Kullan" }: {
+  label: string;
+  placeholder: string;
+  onSave: (value: string) => void;
+  openByDefault?: boolean;
+  saveLabel?: string;
+}) {
   const inputId = useId();
   const [value, setValue] = useState("");
 
@@ -279,13 +285,13 @@ function ManualEntry({ label, placeholder, onSave }: { label: string; placeholde
   }
 
   return (
-    <details>
+    <details open={openByDefault}>
       <summary className="vehicle-selection__unknown">{label} · Elle gir</summary>
       <form className="manual-version" onSubmit={save}>
         <label htmlFor={inputId}>{label}</label>
         <div>
           <input id={inputId} value={value} onChange={(event) => setValue(event.target.value)} placeholder={placeholder} />
-          <button type="submit" disabled={!value.trim()}>Kullan</button>
+          <button type="submit" disabled={!value.trim()}>{saveLabel}</button>
         </div>
       </form>
     </details>
