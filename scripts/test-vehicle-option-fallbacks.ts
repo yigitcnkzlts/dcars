@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { getCsvEngineLabels, getCsvFuelTypes, getCsvTransmissions, isCsvCatalogAvailable } from "../services/csvCatalogService";
+import { getCsvEngineLabels, getCsvTransmissions, isCsvCatalogAvailable } from "../services/csvCatalogService";
+import { NextRequest } from "next/server";
+import { GET } from "../app/api/catalog-options/route";
 import { variantsFor } from "../services/vehicleCatalogService";
 import { getPackageSuggestions } from "../services/vehiclePackageService";
 
@@ -11,7 +13,9 @@ assert.deepEqual(focusEngines, [
   "1.5L EcoBoost 8AT Star Stop FWD (150 HP)",
   "2.3L EcoBoost 7AT FWD (280 HP)",
 ]);
-assert.deepEqual(getCsvFuelTypes("Ford", "Focus", 2021, "Otomatik"), ["Benzin", "Dizel"]);
+const focusResponse = GET(new NextRequest("https://dcars.tr/api/catalog-options?brand=Ford&model=Focus&year=2021&field=fuelType&transmission=Otomatik"));
+const focusFuels = await focusResponse.json() as string[];
+assert.deepEqual(focusFuels.sort(), ["Benzin", "Dizel"]);
 assert.deepEqual(getCsvTransmissions("Ford", "Focus", 2021).filter((item) => item.includes("Otomatik")), ["7 ileri Otomatik", "8 ileri Otomatik"]);
 assert.deepEqual(getPackageSuggestions("Ford", "Focus"), ["Trend", "Titanium", "ST-Line"]);
 
@@ -29,5 +33,5 @@ for (const model of expectedHyundai2021Models) {
 assert.ok(variantsFor(2021, "Hyundai", "i20").some((row) => row.engine === "1.4 MPI" && row.transmission === "6 ileri Otomatik" && row.trim === "Elite Plus"));
 assert.ok(variantsFor(2021, "Hyundai", "Tucson").some((row) => row.engine === "1.6 CRDI" && row.driveType === "4x4" && row.trim === "Elite Plus"));
 
-console.log(JSON.stringify({ focus2021AutomaticPetrolEngines: focusEngines, verifiedFocusTrims: [], packageSuggestionsOnly: getPackageSuggestions("Ford", "Focus") }, null, 2));
+console.log(JSON.stringify({ focus2021AutomaticPetrolEngines: focusEngines, verifiedFocusTrims: [...new Set(variantsFor(2021, "Ford", "Focus").map((row) => row.trim))], packageSuggestionsOnly: getPackageSuggestions("Ford", "Focus") }, null, 2));
 console.log("Vehicle option fallback tests passed");

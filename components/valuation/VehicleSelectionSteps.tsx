@@ -5,7 +5,7 @@ import type { FormEvent } from "react";
 import { Check, ChevronRight, Search, CarFront } from "lucide-react";
 import { BrandSelect } from "./BrandSelect";
 import { ModelSelect } from "./ModelSelect";
-import { selectedVariant, variantsFor, type VehicleSelection } from "@/services/vehicleCatalogService";
+import { catalogTransmissionMatches, selectedVariant, variantsFor, type VehicleSelection } from "@/services/vehicleCatalogService";
 import { getPackageSuggestions } from "@/services/vehiclePackageService";
 import type { VehicleVariant } from "@/data/vehicle-catalog/variants";
 import { transmissionMatches } from "@/services/vehicleOptionNormalization";
@@ -22,6 +22,17 @@ type OtoApiResult = { variants: TechnicalVariant[]; source: "otoapi" | "disabled
 const OTOAPI_CLIENT_CACHE_MS = 5 * 60 * 1000;
 const otoApiClientCache = new Map<string, { promise: Promise<OtoApiResult>; expiresAt: number }>();
 
+function loadCatalogOptions(params: URLSearchParams, setOptions: (options: string[]) => void) {
+  const controller = new AbortController();
+  fetch(`/api/catalog-options?${params}`, { signal: controller.signal })
+    .then(async (response) => {
+      const options: unknown = response.ok ? await response.json() : [];
+      if (!controller.signal.aborted) setOptions(Array.isArray(options) ? options.filter((item): item is string => typeof item === "string") : []);
+    })
+    .catch(() => { if (!controller.signal.aborted) setOptions([]); });
+  return () => controller.abort();
+}
+
 type Props = {
   phase: number;
   selection: Partial<VehicleSelection>;
@@ -29,7 +40,7 @@ type Props = {
   onColor: (color: string) => void;
   onSelect: (field: keyof VehicleSelection, value: string | number) => void;
   onVariant: (variant: VehicleVariant) => void;
-  onFallbackVersion: (transmission: string, trim: string) => void;
+  onFallbackVersion: (engine: string, trim: string) => void;
   onChangePhase: (phase: number) => void;
 };
 
@@ -51,7 +62,7 @@ export function versionLabel(variant: VehicleVariant): string {
 export function VehicleSelectionSteps({ phase, selection, color, onColor, onSelect, onVariant, onFallbackVersion, onChangePhase }: Props) {
   const [query, setQuery] = useState("");
 
-  // ── CSV catalog options (fetched from /api/catalog-options when no verified variants) ──
+  // The options API combines verified and technical catalog entries.
   const [csvTransmissions, setCsvTransmissions] = useState<string[]>([]);
   const [csvFuels, setCsvFuels] = useState<string[]>([]);
   const [csvEngines, setCsvEngines] = useState<string[]>([]);
@@ -99,59 +110,50 @@ export function VehicleSelectionSteps({ phase, selection, color, onColor, onSele
     return () => { active = false; };
   }, [hasVerified, selection.brand, selection.model, selection.year]);
 
-  // Fetch CSV transmissions when brand/model/year change and no verified variants
+  // Fetch transmission options for the current year, brand and model.
   useEffect(() => {
-    if (hasVerified || !selection.brand || !selection.model) return;
+    if (!selection.brand || !selection.model) return;
     const params = new URLSearchParams({ brand: selection.brand, model: selection.model, field: "transmission" });
     if (selection.year) params.set("year", String(selection.year));
-    fetch(`/api/catalog-options?${params}`).then((r) => r.json()).then((data) => setCsvTransmissions(data as string[])).catch(() => setCsvTransmissions([]));
-  }, [hasVerified, selection.brand, selection.model, selection.year]);
+    return loadCatalogOptions(params, setCsvTransmissions);
+  }, [selection.brand, selection.model, selection.year]);
 
-  // Fetch CSV fuel types when transmission changes
+  // Fetch fuel types when transmission changes
   useEffect(() => {
-    if (hasVerified || !selection.brand || !selection.model) return;
+    if (!selection.brand || !selection.model) return;
     const params = new URLSearchParams({ brand: selection.brand, model: selection.model, field: "fuelType" });
     if (selection.year) params.set("year", String(selection.year));
     if (selection.transmission) params.set("transmission", selection.transmission);
-    fetch(`/api/catalog-options?${params}`).then((r) => r.json()).then((data) => setCsvFuels(data as string[])).catch(() => setCsvFuels([]));
-  }, [hasVerified, selection.brand, selection.model, selection.year, selection.transmission]);
+    return loadCatalogOptions(params, setCsvFuels);
+  }, [selection.brand, selection.model, selection.year, selection.transmission]);
 
-  // Fetch CSV engines when fuelType or transmission changes
+  // Fetch engines when fuel type or transmission changes
   useEffect(() => {
-    if (hasVerified || !selection.brand || !selection.model) return;
+    if (!selection.brand || !selection.model) return;
     const params = new URLSearchParams({ brand: selection.brand, model: selection.model, field: "engine" });
     if (selection.year) params.set("year", String(selection.year));
     if (selection.fuelType) params.set("fuelType", selection.fuelType);
     if (selection.transmission) params.set("transmission", selection.transmission);
-    fetch(`/api/catalog-options?${params}`).then((r) => r.json()).then((data) => setCsvEngines(data as string[])).catch(() => setCsvEngines([]));
-  }, [hasVerified, selection.brand, selection.model, selection.year, selection.fuelType, selection.transmission]);
+    return loadCatalogOptions(params, setCsvEngines);
+  }, [selection.brand, selection.model, selection.year, selection.fuelType, selection.transmission]);
 
   // ── Cascading options ──────────────────────────────────────────────────────
   const remoteTransmissions = [...new Set(technicalVariants.map((item) => item.transmission).filter((item) => item !== "Belirtilmemiş"))];
-  const transmissions = hasVerified
-    ? [...new Set(variants.map((item) => item.transmission))]
-    : [...new Set([...csvTransmissions, ...remoteTransmissions])].length
-      ? [...new Set([...csvTransmissions, ...remoteTransmissions])]
-      : ["Otomatik", "Manuel", "Yarı otomatik"];
+  const transmissions = [...new Set(["Otomatik", "Manuel", "Yarı otomatik", ...variants.map((item) => item.transmission), ...csvTransmissions, ...remoteTransmissions])];
 
-  const byTransmission = variants.filter((item) => item.transmission === selection.transmission);
+  const byTransmission = variants.filter((item) => catalogTransmissionMatches(item.transmission, selection.transmission));
 
   const remoteByTransmission = technicalVariants.filter((item) => transmissionMatches(item.transmission, selection.transmission));
   const remoteFuels = [...new Set(remoteByTransmission.map((item) => item.fuelType).filter((item) => item !== "Belirtilmemiş"))];
-  const fuels = hasVerified
-    ? [...new Set(byTransmission.map((item) => item.fuelType))]
-    : [...new Set([...csvFuels, ...remoteFuels])].length
-      ? [...new Set([...csvFuels, ...remoteFuels])]
-      : ["Benzin", "Dizel", "Hibrit", "Elektrik", "LPG"];
+  const availableFuels = [...new Set([...byTransmission.map((item) => item.fuelType), ...csvFuels, ...remoteFuels])];
+  const fuels = availableFuels.length ? availableFuels : ["Benzin", "Dizel", "Hibrit", "Elektrik", "LPG"];
 
   const byFuel = byTransmission.filter((item) => item.fuelType === selection.fuelType);
 
   const remoteEngines = technicalVariants
     .filter((item) => transmissionMatches(item.transmission, selection.transmission) && item.fuelType === selection.fuelType)
     .map((item) => item.engine);
-  const engines = hasVerified
-    ? [...new Set(byFuel.map((item) => item.engine))]
-    : [...new Set([...csvEngines, ...remoteEngines])];
+  const engines = [...new Set([...byFuel.map((item) => item.engine), ...csvEngines, ...remoteEngines])];
   const matches = (text: string) => text.toLocaleLowerCase("tr-TR").includes(query.trim().toLocaleLowerCase("tr-TR"));
   const versions = byFuel.filter((item) => (!selection.engine || item.engine === selection.engine) && matches(versionLabel(item)));
   const packages = getPackageSuggestions(selection.brand ?? "", selection.model ?? "");
@@ -221,10 +223,7 @@ export function VehicleSelectionSteps({ phase, selection, color, onColor, onSele
                 engine={selection.engine}
                 trim={selection.trim}
                 openByDefault={!engines.length || (!!selection.engine && !showVerifiedVersions)}
-                onSave={(engine, trim) => {
-                  onSelect("engine", engine);
-                  onFallbackVersion(selection.transmission!, trim);
-                }}
+                onSave={onFallbackVersion}
               />
             )}
             {selection.engine && (
@@ -301,7 +300,7 @@ function ManualMotorAndTrim({ engine = "", trim = "", openByDefault, onSave }: {
         </label>
         <label className="valuation-field">
           <span>Paket / versiyon</span>
-          <input required value={packageName} onChange={(event) => setPackageName(event.target.value)} placeholder="Örn. Skypack" />
+          <input required maxLength={120} value={packageName} onChange={(event) => setPackageName(event.target.value)} placeholder="Örn. Skypack" />
         </label>
         <button type="submit" disabled={!ready}>Renk seçimine geç</button>
       </form>

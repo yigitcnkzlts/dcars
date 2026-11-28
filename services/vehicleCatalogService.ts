@@ -1,4 +1,10 @@
 import { verifiedVariants, type VehicleVariant } from "@/data/vehicle-catalog/variants";
+import { transmissionMatches } from "./vehicleOptionNormalization";
+
+export function catalogTransmissionMatches(value: string, selected?: string) {
+  return !selected || value === selected ||
+    (["Otomatik", "Manuel"].includes(selected) && transmissionMatches(value, selected));
+}
 
 export type VehicleSelection = Pick<VehicleVariant, "year" | "brand" | "model" | "engine" | "fuelType" | "transmission" | "version" | "trim"> & { generation?: string };
 export type SelectionField = "generation" | "engine" | "fuelType" | "transmission" | "version" | "trim";
@@ -35,7 +41,7 @@ export function verifiedOptionsFor(
 ): string[] {
   const rows = variantsFor(selection.year ?? 0, selection.brand ?? "", selection.model ?? "")
     .filter((item) =>
-      (!selection.transmission || field === "transmission" || item.transmission === selection.transmission) &&
+      (field === "transmission" || catalogTransmissionMatches(item.transmission, selection.transmission)) &&
       (!selection.fuelType || field === "fuelType" || item.fuelType === selection.fuelType) &&
       (!selection.engine || field === "engine" || item.engine === selection.engine) &&
       (!selection.trim || field === "trim" || item.trim === selection.trim));

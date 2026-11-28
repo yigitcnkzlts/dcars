@@ -10,10 +10,10 @@ export function HeroValuationStart() {
   const [brand, setBrand] = useState("");
   const years = Array.from({ length: new Date().getFullYear() + 2 - 1985 }, (_, index) => new Date().getFullYear() + 1 - index);
   const validBrand = vehicleBrands.some((item) => item.name === brand);
-  const params = new URLSearchParams({ new: "1" });
+  const params = new URLSearchParams();
   if (year) params.set("year", year);
   if (validBrand) params.set("brand", brand);
-  const href = `/arac-degerleme?${params.toString()}`;
+  const href = params.size ? `/arac-degerleme?${params}` : "/arac-degerleme";
 
   return <div className="hero-start" id="hero-valuation">
     <label><span>Model Yılı</span><select value={year} onChange={(event) => setYear(event.target.value)}><option value="">Yıl seçin</option>{years.map((item) => <option key={item}>{item}</option>)}</select></label>

@@ -44,6 +44,11 @@ export type VehicleVariant = {
 const sourceUrl = "https://www.toyota.com.tr/content/dam/toyota/nmsc/turkey/cars/e-brosur/corolla/TOYOTA_YeniCorolla_Teknik_Ozellikler_2024.pdf";
 const corolla2026Source = "https://www.toyota.com.tr/content/dam/toyota/nmsc/turkey/cars/e-brosur/corolla/Corolla-Teknik-ve-Donanim-Ozellikleri-01-2026.pdf";
 const petrolTrims = ["Vision Plus", "Dream", "Dream X-Pack", "Flame X-Pack", "Passion X-Pack"];
+const focus2021Source = "https://www.ford.com.tr/getmedia/625ffaeb-98d7-466f-8f27-904488e636f2/focus-teknikfoy-kasim-2020-3.pdf.aspx?ext=.pdf";
+const focus2021 = [
+  { engine: "1.5 Ti-VCT 123 PS", fuelType: "Benzin", transmission: "6 ileri Otomatik" },
+  { engine: "1.5 EcoBlue 120 PS", fuelType: "Dizel", transmission: "8 ileri Otomatik" },
+];
 const hybridTrims = ["Hybrid Dream", "Hybrid Dream X-Pack", "Hybrid Flame X-Pack", "Hybrid Passion X-Pack"];
 const qashqai2019Source = "https://www.nissan.com.tr/content/dam/Nissan/turkey/brochures/Nissan-Qashqai-Brosuru-Haziran-2019.pdf";
 const qashqai2019 = [
@@ -68,6 +73,10 @@ const clio2020 = [
 ];
 
 const curatedVariants: VehicleVariant[] = [
+  ...focus2021.flatMap((option) => ["Trend X", "Titanium"].map((trim) => ({
+    ...option, year: 2021, brand: "Ford", model: "Focus", generation: "Focus IV",
+    version: `${option.engine} · ${option.transmission}`, trim, factoryEquipment: [], sourceUrl: focus2021Source,
+  }))),
   ...["Vision Plus", "Dream X-Pack", "Passion X-Pack"].map((trim) => ({ year: 2026, brand: "Toyota", model: "Corolla", engine: "1.5 L", fuelType: "Benzin", transmission: "Multidrive S", version: "1.5L Benzinli Multidrive S", trim, factoryEquipment: [], sourceUrl: corolla2026Source })),
   ...petrolTrims.map((trim) => ({ year: 2024, brand: "Toyota", model: "Corolla", engine: "1.5 L", fuelType: "Benzin", transmission: "Multidrive S", version: "1.5L Benzinli Multidrive S", trim, factoryEquipment: [], sourceUrl })),
   ...hybridTrims.map((trim) => ({ year: 2024, brand: "Toyota", model: "Corolla", engine: "1.8 L", fuelType: "Hibrit", transmission: "e-CVT", version: "1.8L Hybrid e-CVT", trim, factoryEquipment: [], sourceUrl })),
@@ -77,7 +86,7 @@ const curatedVariants: VehicleVariant[] = [
 
 const curatedWithGeneration = curatedVariants.map((variant): VehicleVariant => ({
   ...variant,
-  generation: variant.brand === "Renault" ? "Clio V" : variant.brand === "Nissan" ? "Qashqai J11" : "Corolla E210",
+  generation: variant.generation ?? (variant.brand === "Renault" ? "Clio V" : variant.brand === "Nissan" ? "Qashqai J11" : "Corolla E210"),
   yearFrom: variant.year,
   yearTo: variant.year,
   sourceUrls: [variant.sourceUrl],

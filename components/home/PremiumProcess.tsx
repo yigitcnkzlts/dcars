@@ -40,7 +40,7 @@ export function PremiumProcess() {
           <span>Türkiye genelinde</span>
           <h3>Aracınızı bulunduğunuz yerden değerlemeye başlayın.</h3>
           <p>Şehir bilginizi ve aracınızın özelliklerini paylaşın. Güncel hizmet kapsamı doğrulandıktan sonra ekibimiz sürecin devamı için sizinle iletişime geçsin.</p>
-          <Link className="button button--primary" href="/arac-degerleme?new=1">Ücretsiz Teklif Al <ArrowRight size={16} /></Link>
+          <Link className="button button--primary" href="/arac-degerleme">Ücretsiz Teklif Al <ArrowRight size={16} /></Link>
         </div>
       </div>
     </section>

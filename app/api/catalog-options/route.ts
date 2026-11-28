@@ -43,7 +43,7 @@ export function GET(req: NextRequest) {
       { year, brand, model, fuelType, transmission, engine },
       field as "transmission" | "fuelType" | "engine" | "trim",
     );
-    if (options.length || field === "trim") {
+    if (field === "trim") {
       return NextResponse.json(options, {
         headers: { "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400" },
       });
@@ -51,16 +51,16 @@ export function GET(req: NextRequest) {
   }
 
   if (field === "transmission") {
-    options = getCsvTransmissions(brand, model, year, fuelType);
+    options.push(...getCsvTransmissions(brand, model, year, fuelType));
   } else if (field === "fuelType") {
-    options = getCsvFuelTypes(brand, model, year, transmission);
+    options.push(...getCsvFuelTypes(brand, model, year, transmission));
   } else if (field === "engine") {
-    options = getCsvEngineLabels(brand, model, year, fuelType, transmission);
+    options.push(...getCsvEngineLabels(brand, model, year, fuelType, transmission));
   } else {
     return NextResponse.json([], { status: 400 });
   }
 
-  return NextResponse.json(options, {
+  return NextResponse.json([...new Set(options)], {
     headers: { "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400" },
   });
 }

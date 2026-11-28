@@ -51,24 +51,21 @@ export function DetailedValuationFlow({ onVehicleChange }: { onVehicleChange?: (
   const [draftSaving, setDraftSaving] = useState(false);
   const [draftLeadId, setDraftLeadId] = useState<number>();
   const [requestId, setRequestId] = useState<number | null>(null);
+  const [photoUpload, setPhotoUpload] = useState<{ token: string; pending: number[] }>();
   const photoUrls = useRef<string[]>([]);
   const draftRestored = useRef(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
-        const startFresh = new URLSearchParams(window.location.search).get("new") === "1";
         const params = new URLSearchParams(window.location.search);
-        if (startFresh) {
-          localStorage.removeItem(draftKey);
-          window.history.replaceState({}, "", window.location.pathname);
-        }
-        const saved = startFresh ? null : localStorage.getItem(draftKey);
+        const saved = localStorage.getItem(draftKey);
         if (saved) {
           const parsed = JSON.parse(saved) as Partial<Draft>;
           const next = { ...initialDraft(), ...parsed, inspection: { ...initialInspection(), ...parsed.inspection } };
           setDraft(next);
           setVehiclePhase(phaseFromDraft(next));
+          if (next.color && phaseFromDraft(next) === 6) setStep(1);
         } else {
           const year = Number(params.get("year"));
           const brand = params.get("brand") ?? "";
@@ -97,6 +94,16 @@ export function DetailedValuationFlow({ onVehicleChange }: { onVehicleChange?: (
   }, [step, vehiclePhase]);
 
   const { selection, inspection } = draft;
+  const startNew = () => {
+    if (!window.confirm("Mevcut taslağı silip yeni başvuru başlatmak istiyor musunuz?")) return;
+    try {
+      localStorage.removeItem(draftKey);
+      window.history.replaceState({}, "", "/arac-degerleme");
+      window.location.reload();
+    } catch {
+      setError("Taslak silinemedi. Lütfen tekrar deneyin.");
+    }
+  };
   const variant = selectedVariant(selection);
   const setSelection = (field: keyof VehicleSelection, value: string | number) => {
     setDraft((current) => ({ ...current, selection: updateVehicleSelection(current.selection, field, value), color: "" }));
@@ -111,9 +118,9 @@ export function DetailedValuationFlow({ onVehicleChange }: { onVehicleChange?: (
     setVehiclePhase(6);
     setError("");
   };
-  const chooseFallbackVersion = (transmission: string, trim: string) => {
+  const chooseFallbackVersion = (engine: string, trim: string) => {
     setVehiclePhase(6);
-    setDraft((current) => ({ ...current, selection: { ...current.selection, generation: undefined, engine: current.selection.engine ?? "Belirtilmedi", transmission, version: trim, trim } }));
+    setDraft((current) => ({ ...current, color: "", selection: { ...current.selection, generation: undefined, engine, version: trim, trim } }));
     setError("");
   };
   const setInspection = (part: InspectionPart, status: InspectionStatus) => setDraft((current) => ({ ...current, inspection: { ...current.inspection, [part]: status } }));
@@ -138,6 +145,7 @@ export function DetailedValuationFlow({ onVehicleChange }: { onVehicleChange?: (
     if (step === 1 && (!draft.mileage || !draft.accidentStatus || !draft.severeDamage || !draft.sunroof || !draft.chassisWork || !draft.mechanicalIssue)) { setError("Kilometre, tramer, tavan, şasi ve mekanik durum alanlarını tamamlayın."); return; }
     if (step === 1 && draft.accidentStatus === "Var" && draft.damageAmount && !/^\d+$/.test(draft.damageAmount)) { setError("Hasar tutarını yalnızca rakamla girin."); return; }
     if (step === 2) {
+      if (contact.preferredContactMethod === "E-posta" && !contact.email.trim()) { setError("E-posta ile dönüş için e-posta adresinizi girin."); return; }
       const phone = contact.phone.replace(/\s/g, "");
       if (!contact.firstName.trim() || !contact.lastName.trim() || !contact.city.trim() || !contact.saleTiming || !/^0?5\d{9}$/.test(phone) || (contact.email.trim() && !/^\S+@\S+\.\S+$/.test(contact.email.trim()))) { setError("Ad, soyad, şehir, satış zamanı ve geçerli cep telefonu girin."); return; }
       if (!agreed) { setError("Devam etmek için aydınlatma metnini okuyup onaylayın."); return; }
@@ -145,7 +153,28 @@ export function DetailedValuationFlow({ onVehicleChange }: { onVehicleChange?: (
     setError(""); setStep((current) => Math.min(current + 1, steps.length - 1));
   };
 
+  const uploadPhotos = async (id: number, token: string, pending: number[]) => {
+    const failed: number[] = [];
+    for (const slot of pending) {
+      const photo = photos[slot];
+      const body = new FormData();
+      body.set("photo", photo.file);
+      body.set("area", photo.area);
+      try {
+        const response = await fetch(`/api/valuation?id=${id}&slot=${slot}`, {
+          method: "PUT", headers: { "x-photo-upload-token": token }, body, signal: AbortSignal.timeout(30_000),
+        });
+        if (!response.ok) failed.push(slot);
+      } catch {
+        failed.push(slot);
+      }
+    }
+    setPhotoUpload({ token, pending: failed });
+    setSending(false);
+  };
+
   const submit = async () => {
+    if (contact.preferredContactMethod === "E-posta" && !contact.email.trim()) { setError("E-posta ile dönüş için e-posta adresinizi girin."); return; }
     const phone = contact.phone.replace(/\s/g, "");
     if (!contact.firstName.trim() || !contact.lastName.trim() || !contact.city.trim() || !contact.saleTiming || !/^0?5\d{9}$/.test(phone) || (contact.email.trim() && !/^\S+@\S+\.\S+$/.test(contact.email.trim()))) { setError("Ad, soyad, şehir, satış zamanı, geçerli cep telefonu girin. E-posta yazdıysanız adresi kontrol edin."); return; }
     if (!agreed) { setError("Devam etmek için aydınlatma metnini okuyup onaylayın."); return; }
@@ -163,11 +192,12 @@ export function DetailedValuationFlow({ onVehicleChange }: { onVehicleChange?: (
     };
     try {
       const body = new FormData(); body.set("payload", JSON.stringify(payload));
-      photos.forEach((photo, index) => { body.append("photos", photo.file); body.set(`photoArea${index}`, photo.area); });
+      body.set("photoSlots", String(photos.length));
       const response = await fetch("/api/valuation", { method: "POST", body });
-      const result = await response.json() as { id?: number; error?: string };
+      const result = await response.json() as { id?: number; uploadToken?: string; error?: string };
       if (!response.ok || !result.id) throw new Error(result.error || "Başvuru gönderilemedi.");
       try { localStorage.removeItem(draftKey); } catch { /* Submission already succeeded. */ } setRequestId(result.id);
+      if (result.uploadToken) await uploadPhotos(result.id, result.uploadToken, photos.map((_, index) => index));
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Bağlantı kurulamadı. Tekrar deneyin."); }
     finally { setSending(false); }
   };
@@ -191,7 +221,18 @@ export function DetailedValuationFlow({ onVehicleChange }: { onVehicleChange?: (
         <div className="success-mark"><Check /></div>
         <span className="vehicle-eyebrow">BAŞVURU ALINDI</span>
         <h2>Bilgileriniz değerlendirmeye alındı.</h2>
-        <p>Başvuru numaranız <strong>#{requestId}</strong>. Uzmanımız sizi 10 dakika içinde tercih ettiğiniz iletişim yöntemiyle arayacak; nihai teklif incelemeden sonra netleşecek.</p>
+        <p>Başvuru numaranız <strong>#{requestId}</strong>. Uzmanımız {contact.preferredContactMethod === "E-posta" ? "size e-postayla dönüş yapacak" : contact.preferredContactMethod === "WhatsApp" ? "size WhatsApp üzerinden ulaşacak" : "sizi telefonla arayacak"}. Nihai teklif incelemeden sonra netleşecek.</p>
+        {sending && <p role="status">Fotoğraflar yükleniyor…</p>}
+        {!sending && !!photoUpload?.pending.length && (
+          <div>
+            <p role="status">{photoUpload.pending.length} fotoğraf yüklenemedi. Başvurunuz kaydedildi.</p>
+            <button type="button" className="button button--ghost" onClick={() => {
+              setSending(true);
+              void uploadPhotos(requestId, photoUpload.token, photoUpload.pending);
+            }}>Eksik fotoğrafları tekrar yükle</button>
+          </div>
+        )}
+        {!sending && photoUpload?.pending.length === 0 && <p role="status">Fotoğraflar yüklendi.</p>}
         <Link className="button button--primary" href="/basvuru-takip">Başvurumu kontrol et <ArrowRight size={17} /></Link>
       </section>
     );
@@ -207,6 +248,7 @@ export function DetailedValuationFlow({ onVehicleChange }: { onVehicleChange?: (
           </button>
         ))}
       </nav>
+      {selection.year && <button type="button" className="detailed-back" onClick={startNew} disabled={sending}>Yeni başvuru</button>}
       <div className="detailed-panel">
         {step === 0 && (
           <div className="detailed-stage">
@@ -396,7 +438,7 @@ function ContactForm({ contact, setContact, agreed, setAgreed, marketingConsent,
       <ContactField label="Ad *" value={contact.firstName} onChange={(value) => setContact((current) => ({ ...current, firstName: value }))} placeholder="Adınız" />
       <ContactField label="Soyad *" value={contact.lastName} onChange={(value) => setContact((current) => ({ ...current, lastName: value }))} placeholder="Soyadınız" />
       <ContactField label="Telefon *" type="tel" value={contact.phone} onChange={(value) => setContact((current) => ({ ...current, phone: value }))} placeholder="05XX XXX XX XX" />
-      <ContactField label="E-posta" type="email" value={contact.email} onChange={(value) => setContact((current) => ({ ...current, email: value }))} placeholder="ornek@email.com" />
+      <ContactField label={contact.preferredContactMethod === "E-posta" ? "E-posta *" : "E-posta"} type="email" value={contact.email} onChange={(value) => setContact((current) => ({ ...current, email: value }))} placeholder="ornek@email.com" />
       <ContactField label="Şehir *" value={contact.city} onChange={(value) => setContact((current) => ({ ...current, city: value }))} placeholder="Şehriniz" />
       <ContactField label="Plaka" value={contact.plate} onChange={(value) => setContact((current) => ({ ...current, plate: value.toLocaleUpperCase("tr-TR") }))} placeholder="34 ABC 123" />
       <label className="valuation-field"><span>Aracınızı ne zaman satmayı düşünüyorsunuz? *</span><select value={contact.saleTiming} onChange={(event) => setContact((current) => ({ ...current, saleTiming: event.target.value }))}><option value="">Seçin</option><option value="Hemen">Hemen</option><option value="1 ay içinde">1 ay içinde</option><option value="1-3 ay içinde">1-3 ay içinde</option><option value="Kararsızım">Kararsızım</option></select></label>

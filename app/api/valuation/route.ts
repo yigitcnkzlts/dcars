@@ -46,6 +46,7 @@ export async function POST(request: Request) {
         (payload.inspection !== undefined && (typeof payload.inspection !== "object" || payload.inspection === null || Array.isArray(payload.inspection) || Object.keys(payload.inspection).length > 13 || !Object.values(payload.inspection).every((value) => ["Orijinal", "Lokal Boyalı", "Boyalı", "Değişen"].includes(value)))) ||
         (payload.preferredContactMethod !== undefined && !["Telefon", "WhatsApp", "E-posta"].includes(payload.preferredContactMethod))) return Response.json({ error: "Araç detaylarını kontrol edin." }, { status: 400 });
     if (payload.catalogMatched && !selectedVariant(payload)) return Response.json({ error: "Seçilen katalog versiyonu doğrulanamadı." }, { status: 400 });
+    if (payload.preferredContactMethod === "E-posta" && !payload.email) return Response.json({ error: "E-posta ile dönüş için e-posta adresi girin." }, { status: 400 });
     const photos = data.getAll("photos");
     if (photos.length > maxPhotos) return Response.json({ error: "En fazla 15 fotoğraf ekleyebilirsiniz." }, { status: 400 });
     const prepared: { file: File; bytes: ArrayBuffer; area: string }[] = [];
@@ -63,7 +64,13 @@ export async function POST(request: Request) {
       bucket = env.BUCKET;
       if (!bucket) return Response.json({ error: "Fotoğraf yükleme şu an kullanılamıyor. Lütfen daha sonra tekrar deneyin." }, { status: 503 });
     }
-    const result = await createValuationRequest(payload as ValuationRequest);
+    const slots = Number(data.get("photoSlots") ?? 0);
+    if (!Number.isInteger(slots) || slots < 0 || slots > maxPhotos || (slots && photos.length)) {
+      return Response.json({ error: "Fotoğraf sayısı geçersiz." }, { status: 400 });
+    }
+    const uploadToken = slots ? crypto.randomUUID() : undefined;
+    const photoUpload = uploadToken ? { hash: await sha256(uploadToken), slots, expiresAt: Date.now() + 60 * 60 * 1000 } : undefined;
+    const result = await createValuationRequest(payload as ValuationRequest, photoUpload);
     requestId = result.id;
     const subjectRef = await sha256(`${payload.phone!.replace(/\s/g, "")}:${result.id}`);
     const { getDb } = await import("@/db");
@@ -79,12 +86,64 @@ export async function POST(request: Request) {
     }
     const message = notificationText.received(result.id);
     try { await enqueueNotification({ type: "valuation_received", referenceType: "valuation", referenceId: result.id, dedupeKey: `valuation:${result.id}:received`, payload: { message }, channels: [{ channel: "in_app" }, ...(payload.email ? [{ channel: "email" as const, destination: payload.email }] : []), { channel: "sms", destination: payload.phone }] }); } catch (notificationError) { console.error("Notification enqueue failed", { requestId: result.id, error: notificationError instanceof Error ? notificationError.message : "unknown" }); }
-    return Response.json({ id: requestId, photoCount: prepared.length }, { status: 201 });
+    return Response.json({ id: requestId, photoCount: prepared.length, uploadToken }, { status: 201, headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    console.error("Valuation request failed", { message: error instanceof Error ? error.message : "unknown" });
+    console.error("Valuation request failed", { requestId, errorType: error instanceof Error ? error.name : "unknown" });
     for (const key of storedKeys) { try { await bucket?.delete(key); } catch (cleanupError) { console.error("Photo cleanup failed", cleanupError); } }
     if (requestId) { try { const { getDb } = await import("@/db"); await getDb().delete(valuationPhotos).where(eq(valuationPhotos.requestId, requestId)); await getDb().delete(consentRecords).where(eq(consentRecords.requestId, requestId)); await getDb().delete(valuationRequests).where(eq(valuationRequests.id, requestId)); } catch (cleanupError) { console.error("Request cleanup failed", cleanupError); } }
     if (isDatabaseUnavailable(error)) return databaseUnavailableResponse("Başvuru sistemi");
     return Response.json({ error: "Talep kaydedilemedi. Bilgileriniz ekranda duruyor; tekrar deneyin." }, { status: 500 });
+  }
+}
+
+export async function PUT(request: Request) {
+  try {
+    if (!sameOrigin(request)) return Response.json({ error: "Geçersiz istek kaynağı." }, { status: 403 });
+    const limit = await rateLimit(request, "valuation-photo-upload", 120, 3600);
+    if (!limit.allowed) return rateLimited(limit.retryAfter);
+    const url = new URL(request.url);
+    const id = Number(url.searchParams.get("id"));
+    const slot = Number(url.searchParams.get("slot") ?? -1);
+    const token = request.headers.get("x-photo-upload-token");
+    if (!Number.isSafeInteger(id) || id < 1 || !Number.isInteger(slot) || slot < 0 || !token || token.length !== 36) {
+      return Response.json({ error: "Fotoğraf yükleme bilgileri geçersiz." }, { status: 400 });
+    }
+    const { getDb } = await import("@/db");
+    const db = getDb();
+    const [record] = await db.select({ details: valuationRequests.details }).from(valuationRequests).where(eq(valuationRequests.id, id)).limit(1);
+    const grant = record?.details.photoUpload as { hash: string; expiresAt: number; slots: number } | undefined;
+    if (!grant || grant.expiresAt <= Date.now() || slot >= grant.slots || grant.hash !== await sha256(token)) {
+      return Response.json({ error: "Fotoğraf yükleme izni geçersiz veya süresi doldu." }, { status: 403 });
+    }
+    if (Number(request.headers.get("content-length") || 0) > maxPhotoBytes + 64 * 1024) {
+      return Response.json({ error: "Fotoğraf en fazla 4 MB olmalıdır." }, { status: 413 });
+    }
+    const data = await request.formData();
+    const file = data.get("photo");
+    const area = data.get("area");
+    if (!(file instanceof File) || file.size === 0 || file.size > maxPhotoBytes || typeof area !== "string" || !areas.has(area)) {
+      return Response.json({ error: "Fotoğraf veya bölge bilgisi geçersiz." }, { status: 400 });
+    }
+    const original = await file.arrayBuffer();
+    if (!validImage(new Uint8Array(original), file.type)) return Response.json({ error: "Fotoğraf biçimi geçersiz." }, { status: 400 });
+    const { env } = await import("cloudflare:workers");
+    const key = `valuation/${id}/upload-${slot}`;
+    const bucket = env.BUCKET;
+    if (!bucket) return Response.json({ error: "Fotoğraf depolama şu an kullanılamıyor." }, { status: 503 });
+    const object = await bucket.put(key, sanitizeImage(original, file.type), {
+      onlyIf: { etagDoesNotMatch: "*" },
+      httpMetadata: { contentType: file.type },
+      customMetadata: { area, fileName: file.name.slice(0, 120) },
+    }) ?? await bucket.head(key);
+    if (!object) return Response.json({ error: "Fotoğraf geçici olarak yüklenemedi." }, { status: 503 });
+    await db.insert(valuationPhotos).values({
+      requestId: id, objectKey: key, area: object.customMetadata?.area ?? area,
+      fileName: object.customMetadata?.fileName ?? file.name.slice(0, 120),
+      contentType: object.httpMetadata?.contentType ?? file.type,
+    }).onConflictDoNothing({ target: valuationPhotos.objectKey });
+    return Response.json({ uploaded: true });
+  } catch (error) {
+    if (isDatabaseUnavailable(error)) return databaseUnavailableResponse("Fotoğraf yükleme");
+    return Response.json({ error: "Fotoğraf yüklenemedi. Tekrar deneyebilirsiniz." }, { status: 503 });
   }
 }

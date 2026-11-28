@@ -2,7 +2,7 @@ import type { ValuationRequest } from "@/types/valuation";
 import { valuationRequests } from "@/db/schema";
 import { selectedVariant } from "@/services/vehicleCatalogService";
 
-export async function createValuationRequest(payload: ValuationRequest) {
+export async function createValuationRequest(payload: ValuationRequest, photoUpload?: { hash: string; slots: number; expiresAt: number }) {
   const { getDb } = await import("@/db");
   const db = getDb();
   const [request] = await db.insert(valuationRequests).values({
@@ -10,6 +10,7 @@ export async function createValuationRequest(payload: ValuationRequest) {
     brand: payload.brand ?? "",
     model: payload.model ?? "",
     details: {
+      photoUpload,
       mileage: payload.mileage,
       fuelType: payload.fuelType,
       transmission: payload.transmission,

@@ -35,9 +35,9 @@ export function Navbar() {
           {links.map(([label, href]) => (
             <Link key={href} href={href} onClick={() => setOpen(false)}>{label}</Link>
           ))}
-          <Link className="nav-links__cta" href="/arac-degerleme?new=1" onClick={() => setOpen(false)}>Teklif Al</Link>
+          <Link className="nav-links__cta" href="/arac-degerleme" onClick={() => setOpen(false)}>Teklif Al</Link>
         </nav>
-        <Link className="appointment" href="/arac-degerleme?new=1">Teklif Al</Link>
+        <Link className="appointment" href="/arac-degerleme">Teklif Al</Link>
         <button className="menu-toggle" type="button" onClick={() => setOpen((value) => !value)} aria-label={open ? "Menüyü kapat" : "Menüyü aç"} aria-expanded={open}>
           {open ? <X /> : <Menu />}
         </button>

@@ -16,3 +16,4 @@ export default async function Page() {
   const sections = document?.content.split(/\n\n+/).map((block) => { const [heading, ...body] = block.split("\n"); return [heading, body.join(" ")] as const; }).filter((section) => section[0] && section[1]) ?? fallback;
   return <LegalPage eyebrow="KVKK" title={document?.title ?? "Aydınlatma Metni"} updatedAt={document?.validFrom ?? "26 Ekim 2026"}>{sections.map(([heading, body]) => <section key={heading}><h2>{heading}</h2><p>{body}</p></section>)}<p><small>Metin sürümü: {document?.version ?? "2026-10-26-taslak"}</small></p></LegalPage>;
 }
+export const metadata = { alternates: { canonical: "/aydinlatma-metni" } };
